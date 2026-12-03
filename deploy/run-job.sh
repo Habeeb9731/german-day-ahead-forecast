@@ -26,10 +26,24 @@ if [ -d .git ]; then
     exec 9>&-
 fi
 
-if [ "$status" -ne 0 ] && [ "$status" -ne "$retry_later" ] && [ -n "${EPF_ALERT_WEBHOOK:-}" ]; then
-    python3 -c 'import json,sys; print(json.dumps({"job":sys.argv[1],"status":int(sys.argv[2]),"detail":sys.argv[3]}))' \
-        "$job" "$status" "$detail" |
-        curl -fsS -m 20 -X POST -H "Content-Type: application/json" -d @- "$EPF_ALERT_WEBHOOK" >/dev/null ||
-        echo "alert could not be sent" >&2
+# Alert by email through Resend (EPF_ALERT_RESEND_KEY + EPF_ALERT_TO), or POST to a webhook (EPF_ALERT_WEBHOOK).
+if [ "$status" -ne 0 ] && [ "$status" -ne "$retry_later" ]; then
+    if [ -n "${EPF_ALERT_RESEND_KEY:-}" ] && [ -n "${EPF_ALERT_TO:-}" ]; then
+        python3 - "$job" "$status" "$detail" "$EPF_ALERT_TO" "${EPF_ALERT_FROM:-depower alerts <alerts@abdulhabeeb.com>}" <<'PY' |
+import json, sys
+job, status, detail, to, sender = sys.argv[1:6]
+text = (f"A depower job needs attention.\n\nJob: {job}\nExit status: {status}\nDetail: {detail}\n\n"
+        "Site: https://depower.abdulhabeeb.com\nLogs: journalctl -u depower-forecast -u depower-score -n 100")
+print(json.dumps({"from": sender, "to": [to], "subject": f"depower alert: {job} failed", "text": text}))
+PY
+            curl -fsS -m 20 -X POST https://api.resend.com/emails -H "Authorization: Bearer $EPF_ALERT_RESEND_KEY" \
+                -H "Content-Type: application/json" -d @- >/dev/null ||
+            echo "alert could not be sent" >&2
+    elif [ -n "${EPF_ALERT_WEBHOOK:-}" ]; then
+        python3 -c 'import json,sys; print(json.dumps({"job":sys.argv[1],"status":int(sys.argv[2]),"detail":sys.argv[3]}))' \
+            "$job" "$status" "$detail" |
+            curl -fsS -m 20 -X POST -H "Content-Type: application/json" -d @- "$EPF_ALERT_WEBHOOK" >/dev/null ||
+            echo "alert could not be sent" >&2
+    fi
 fi
 exit "$status"
