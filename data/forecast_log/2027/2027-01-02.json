@@ -1,0 +1,12 @@
+{
+ "kind": "live_forecast",
+ "delivery_date": "2027-01-02",
+ "status": "missed",
+ "generated_at_utc": "2027-01-01T10:35:21",
+ "cutoff_utc": "2027-01-01T10:30:00",
+ "model_version": null,
+ "input_hash": null,
+ "reason": "quality checks failed: data ends at 2027-01-01 22:00:00, expected through delivery date 2027-01-02",
+ "previous_entry_sha256": "530e177bc8dcaf719eaa5ad6a08dadd3c1d0fa4f567953128a7fca13fed82bf5",
+ "hours": []
+}
