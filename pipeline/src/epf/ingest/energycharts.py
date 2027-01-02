@@ -16,7 +16,7 @@ import duckdb
 import httpx
 
 from epf.config import PRICE_15MIN_START_UTC
-from epf.ingest.http import fetch
+from epf.ingest.http import FetchError, fetch
 from epf.ingest.raw import store
 from epf.timeutil import delivery_bounds_utc, delivery_date, delivery_hours, ms_to_utc
 
@@ -93,12 +93,21 @@ def gap_days(con: duckdb.DuckDBPyConnection, now: datetime) -> list[date]:
 
 
 def fill_gaps(con: duckdb.DuckDBPyConnection, client: httpx.Client, now: datetime) -> int:
-    """Fetch Energy-Charts prices for incomplete recent days. Returns the number of new vintages."""
+    """Fetch Energy-Charts prices for incomplete recent days. Returns the number of new vintages.
+
+    This is a best-effort fallback: a day Energy-Charts cannot serve is logged and skipped, never
+    raised. A day that stays incomplete is still caught by the quality checks before forecasting,
+    so an Energy-Charts outage cannot stop a run whose SMARD data is already complete.
+    """
     changed = 0
     days = gap_days(con, now)
     for day in days:
-        response = fetch(client, day_url(day))
-        points = parse(response.body)  # reject malformed payloads before storing as valid
+        try:
+            response = fetch(client, day_url(day))
+            points = parse(response.body)  # reject malformed payloads before storing as valid
+        except (FetchError, EnergyChartsParseError) as exc:
+            log.warning("energy-charts: skipped %s: %s", day, exc)
+            continue
         usable = sum(value is not None for _, value in points)
         changed += store(con, SOURCE, request_key(day), response).changed
         log.info("energy-charts: %s has %d usable prices", day, usable)

@@ -156,3 +156,30 @@ def test_fill_gaps_fetches_only_incomplete_days(con):
     assert len(requested) == 1 and "2026-11-20T23:00Z" in requested[0]
     build_series(con, QUARTER)
     assert energycharts.gap_days(con, now) == []
+
+
+def test_fill_gaps_skips_days_energy_charts_cannot_serve(con):
+    """An Energy-Charts failure is logged and skipped; other gap days are still filled."""
+    now = datetime(2026, 11, 22, 9, 0)
+    first_day = now.date() - timedelta(days=energycharts.LOOKBACK_DAYS)
+    f_start, _ = delivery_bounds_utc(first_day)
+    before = DAY - timedelta(days=1)
+    b_start, _ = delivery_bounds_utc(before)
+    # SMARD complete up to 20 Nov; 20 Nov, 21 Nov and 22 Nov are gaps.
+    _store_smard(con, QUARTER, [(t, 1.0) for t in _quarters(f_start, b_start)])
+    build_series(con, QUARTER)
+    assert energycharts.gap_days(con, now)[:2] == [before, DAY]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "2026-11-19T23:00Z" in url:
+            return httpx.Response(404, text="not found")  # permanent failure, no retry
+        if "2026-11-21T23:00Z" in url:
+            return httpx.Response(200, content=b"<html>gateway error</html>")  # malformed
+        return httpx.Response(200, content=_ec_body([(t, 7.0) for t in _quarters(START, END)]))
+
+    with make_client(httpx.MockTransport(handler)) as client:
+        assert energycharts.fill_gaps(con, client, now) == 1
+    build_series(con, QUARTER)
+    assert DAY not in energycharts.gap_days(con, now)
+    assert before in energycharts.gap_days(con, now)
